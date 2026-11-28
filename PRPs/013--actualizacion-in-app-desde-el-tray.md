@@ -3,7 +3,7 @@
 > **Proyecto:** `print-bridge`  
 > **Fecha:** 2026-11-28  
 > **Rama:** `feat/thermal-cash-change`, creada desde `origin/main`  
-> **Estado:** implementado; sin commit ni PR.  
+> **Estado:** implementado y pusheado; PR https://github.com/cesardeveloper1/print-bridge/pull/1.  
 > **Sale junto con:** [PRP 012](012--vuelto-efectivo-en-boletas-termicas.md) en el release `print-bridge-1.5.0`.  
 > **Productores:** [ssgg 459](../../ssgg/PRPs/459--boletas-termicas-vuelto-efectivo.md) · [panel 447](../../panel-admin-ag360ai/PRPs/447--boletas-termicas-vuelto-efectivo.md)
 
