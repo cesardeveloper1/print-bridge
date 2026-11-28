@@ -67,6 +67,8 @@ export function isThermalPrintPayloadV1(value: unknown): value is ThermalPrintPa
     value.deliveryCost,
     value.discountAmount,
     value.total,
+    value.cashReceivedAmount,
+    value.changeAmount,
   ];
   if (!optionalNumbers.every(isOptionalFiniteNumber)) return false;
 

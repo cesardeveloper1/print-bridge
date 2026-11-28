@@ -2,7 +2,7 @@
 # macOS / Linux: siguen con pkg hasta tray multiplataforma (v2.x).
 #
 # Uso:
-# 1) Release con tag print-bridge-* → sube setup.exe + portable al release.
+# 1) Release con tag print-bridge-* → sube setup.exe, su .sha256 y portable al release.
 # 2) workflow_dispatch → artifacts descargables (sin release).
 #
 # URLs para el panel:
@@ -69,12 +69,20 @@ jobs:
             Get-Item $_ | Select-Object Name, Length
           }
 
+      - name: Generate installer checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Algorithm SHA256 "release/maxy-print-bridge-setup.exe").Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("release/maxy-print-bridge-setup.exe.sha256", "$hash  maxy-print-bridge-setup.exe`n")
+          Get-Content "release/maxy-print-bridge-setup.exe.sha256"
+
       - name: Upload assets to release
         if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
           files: |
             release/maxy-print-bridge-setup.exe
+            release/maxy-print-bridge-setup.exe.sha256
             release/maxy-print-bridge-win.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -86,6 +94,7 @@ jobs:
           name: maxy-print-bridge-win-electron
           path: |
             release/maxy-print-bridge-setup.exe
+            release/maxy-print-bridge-setup.exe.sha256
             release/maxy-print-bridge-win.exe
 
   build-mac-x64:

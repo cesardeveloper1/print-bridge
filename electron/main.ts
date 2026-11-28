@@ -49,6 +49,7 @@ let tray: Tray | null = null;
 let bridge: BridgeHandle | null = null;
 let lastStatus: BridgeStatus | null = null;
 let isQuitting = false;
+let autoUpdateCheckScheduled = false;
 
 /** Puerto real del WS (puede diferir de WS_PORT si el preferido estaba ocupado). */
 function currentWsUrl(): string {
@@ -300,6 +301,13 @@ app.whenReady().then(() => {
       // startBridge() emits its initial status before resolving. Apply the
       // snapshot as well so the tray never remains at its placeholder state.
       applyBridgeStatus(b.getStatus());
+
+      // Un único aviso silencioso por sesión, sin bloquear el arranque.
+      if (!autoUpdateCheckScheduled) {
+        autoUpdateCheckScheduled = true;
+        const updateTimer = setTimeout(() => void checkForUpdates(true), 30_000);
+        updateTimer.unref();
+      }
 
       b.on('notification', (n) => {
         showNotification(n.title, n.body);

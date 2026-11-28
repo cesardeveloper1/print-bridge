@@ -1,6 +1,6 @@
 {
   "name": "maxy-print-bridge",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "private": true,
   "description": "Bridge local WebSocket → impresora térmica ESC/POS (sin diálogo del navegador)",
   "main": "dist/electron/main.js",
@@ -8,7 +8,8 @@
     "generate:bridge-token": "node scripts/generate-bridge-token.mjs",
     "predev": "npm run generate:bridge-token",
     "build": "tsc",
-    "test": "npm run build && node --test dist/ticket-builder.test.js",
+    "test": "npm run build && node --test dist/ticket-builder.test.js dist/update-release.test.js",
+    "test:update": "npm run build && node --test dist/update-release.test.js",
     "prebuild": "npm run generate:bridge-token",
     "start": "node dist/src/index.js",
     "dev": "npx ts-node --transpile-only src/index.ts",

@@ -30,6 +30,8 @@
     "discountAmount": { "type": "number" },
     "total": { "type": "number" },
     "paymentLabel": { "type": "string" },
+    "cashReceivedAmount": { "type": "number" },
+    "changeAmount": { "type": "number" },
     "specialNotes": { "type": "string" },
     "summary": { "type": "string" },
     "createdAt": { "type": "string" },
