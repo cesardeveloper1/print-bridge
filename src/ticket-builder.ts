@@ -186,7 +186,12 @@ export function buildTicketDocument(
   const showOrderId = config.showOrderId;
   const showPrices = config.items.showPrices;
   const showTotals = !isKitchen && config.totals.visible;
-  const showPayment = !isKitchen && config.payment.visible && !!payload.paymentLabel;
+  const showPayment =
+    !isKitchen &&
+    config.payment.visible &&
+    (!!payload.paymentLabel ||
+      payload.cashReceivedAmount !== undefined ||
+      payload.changeAmount !== undefined);
   const showNotes = config.notes.visible;
   const showAddress =
     !isKitchen &&
@@ -331,7 +336,25 @@ export function buildTicketDocument(
         style: 'bold',
       });
     }
-    if (showPayment) totals.push(text(`Pago: ${payload.paymentLabel}`));
+    if (showPayment) {
+      if (payload.paymentLabel) totals.push(text(`Pago: ${payload.paymentLabel}`));
+      if (payload.cashReceivedAmount !== undefined && payload.cashReceivedAmount > 0) {
+        totals.push({
+          kind: 'leftRight',
+          left: 'Recibido',
+          right: money(payload.cashReceivedAmount, currency),
+          style: 'normal',
+        });
+      }
+      if (payload.changeAmount !== undefined && payload.changeAmount > 0) {
+        totals.push({
+          kind: 'leftRight',
+          left: 'Vuelto',
+          right: money(payload.changeAmount, currency),
+          style: 'normal',
+        });
+      }
+    }
     sections.push({ order: config.totals.order ?? 3, instructions: totals });
   }
 

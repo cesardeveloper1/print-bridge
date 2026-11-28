@@ -102,6 +102,10 @@ export interface ThermalPrintPayload {
   discountAmount?: number;
   total?: number;
   paymentLabel?: string;
+  /** Monto declarado en efectivo; solo se envía en tickets full. */
+  cashReceivedAmount?: number;
+  /** Vuelto calculado; solo se envía cuando supera el total. */
+  changeAmount?: number;
   specialNotes?: string;
   summary?: string;
   createdAt?: string;

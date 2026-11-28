@@ -17,7 +17,13 @@ interface ContractFixture {
 }
 
 const contractsDir = path.join(process.cwd(), 'docs', 'contracts');
-const fixtureNames = ['full-80', 'kitchen-58', 'long-text-58', 'hidden-sections-80'];
+const fixtureNames = [
+  'full-80',
+  'cash-change-80',
+  'kitchen-58',
+  'long-text-58',
+  'hidden-sections-80',
+];
 
 function loadFixture(name: string): ContractFixture {
   const file = path.join(contractsDir, 'fixtures', `${name}.json`);
@@ -62,6 +68,13 @@ describe('thermal print contract v1', () => {
     assert.doesNotMatch(rendered, /No mostrar|Tarjeta|TOTAL|S\/ 10\.00|Ref:/);
     assert.match(rendered, /Producto sin precio/);
     assert.match(rendered, /Gracias Marca Demo/);
+  });
+
+  it('keeps cash breakdown out of kitchen tickets', () => {
+    const fixture = loadFixture('cash-change-80');
+    const kitchen = { ...fixture.payload, ticketType: 'kitchen' as const };
+    const rendered = renderTicketDocument(buildTicketDocument(kitchen, fixture.options));
+    assert.doesNotMatch(rendered, /Pago:|Recibido|Vuelto/);
   });
 
   it('encodes a non-empty ESC/POS buffer for the reference profile', () => {

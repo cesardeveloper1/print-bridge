@@ -6,6 +6,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { configDir } from './config-store';
 import { fileLog } from './file-logger';
+import { downloadWithRedirects } from './download-with-redirects';
 
 const execFileAsync = promisify(execFile);
 
@@ -53,36 +54,6 @@ function getSumatraDownloadUrl(): Promise<string> {
   });
 }
 
-// Sigue redirecciones HTTP (GitHub redirect → objects.githubusercontent.com)
-function downloadWithRedirects(url: string, dest: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const attempt = (currentUrl: string, redirectsLeft: number) => {
-      const mod = currentUrl.startsWith('https') ? https : require('http') as typeof https;
-      const req = mod.get(currentUrl, (res) => {
-        if ((res.statusCode === 301 || res.statusCode === 302 || res.statusCode === 303 || res.statusCode === 307 || res.statusCode === 308) && res.headers.location) {
-          if (redirectsLeft <= 0) {
-            reject(new Error('Demasiadas redirecciones al descargar SumatraPDF'));
-            return;
-          }
-          attempt(res.headers.location, redirectsLeft - 1);
-          return;
-        }
-        if (res.statusCode !== 200) {
-          reject(new Error(`Descarga falló con código ${res.statusCode}`));
-          return;
-        }
-        const file = fs.createWriteStream(dest);
-        res.pipe(file);
-        file.on('finish', () => file.close(() => resolve()));
-        file.on('error', (e) => { fs.unlink(dest, () => {}); reject(e); });
-      });
-      req.on('error', reject);
-      req.setTimeout(30000, () => { req.destroy(); reject(new Error('Timeout descargando SumatraPDF')); });
-    };
-    attempt(url, 5);
-  });
-}
-
 async function ensureSumatraPdf(): Promise<string> {
   const dest = path.join(configDir(), SUMATRA_EXE);
   if (fs.existsSync(dest)) return dest;
@@ -92,7 +63,7 @@ async function ensureSumatraPdf(): Promise<string> {
   fileLog.info(`SumatraPDF URL: ${url}`);
   const tmp = dest + '.tmp';
   try {
-    await downloadWithRedirects(url, tmp);
+    await downloadWithRedirects(url, tmp, { label: 'SumatraPDF' });
     fs.renameSync(tmp, dest);
     fileLog.info(`SumatraPDF listo en ${dest}`);
   } catch (err) {
