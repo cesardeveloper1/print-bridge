@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type { ThermalPrintPayload } from './types';
-import { readUserConfig } from './config-store';
+import { readUserConfig, type PrinterSettings } from './config-store';
 import { fileLog } from './file-logger';
 import { sendRawToCupsPrinter } from './cups-raw-print';
 import { sendRawToWindowsPrinter } from './win-raw-print';
@@ -17,11 +17,13 @@ async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export function buildEscPosBuffer(payload: ThermalPrintPayload): Buffer {
+export function buildEscPosBuffer(
+  payload: ThermalPrintPayload,
+  lineWidth = readUserConfig().lineWidth ?? 48,
+): Buffer {
   const spoolDir = path.join(os.tmpdir(), 'MaxyPrintBridge', 'build');
   fs.mkdirSync(spoolDir, { recursive: true });
   const dummyFile = path.join(spoolDir, 'escpos-build.bin');
-  const lineWidth = readUserConfig().lineWidth ?? 48;
   const document = buildTicketDocument(payload, { lineWidth });
   return encodeTicketDocument(document, dummyFile);
 }
@@ -41,29 +43,30 @@ async function sendRawBuffer(printerName: string, buffer: Buffer): Promise<void>
 async function executePrint(
   payload: ThermalPrintPayload,
   printerName: string,
+  settings: PrinterSettings,
 ): Promise<void> {
-  const config = readUserConfig();
-  if (config.printerType === 'regular') {
-    if (!payload.pdfBase64) {
-      throw new Error(
-        'Esta impresora está configurada como Láser/Inkjet y requiere PDF. ' +
-          'Actualice el panel web a la última versión para enviar PDF automáticamente.',
-      );
-    }
-    await sendPdfToPrinter(printerName, payload.pdfBase64);
+  if (settings.printerType === 'regular') {
+    await sendPdfToPrinter(printerName, payload.pdfBase64 ?? '');
     return;
   }
-  await sendRawBuffer(printerName, buildEscPosBuffer(payload));
+  await sendRawBuffer(printerName, buildEscPosBuffer(payload, settings.lineWidth ?? 48));
 }
 
 export async function printThermalPayload(
   payload: ThermalPrintPayload,
   printerName: string,
+  settings: PrinterSettings = readUserConfig(),
 ): Promise<void> {
+  if (settings.printerType === 'regular' && !payload.pdfBase64) {
+    throw new Error('No se recibió el PDF necesario para imprimir este ticket.');
+  }
+  if (settings.printerType === 'regular' && process.platform !== 'win32') {
+    throw new Error('La impresión Láser / Inkjet está disponible en Windows.');
+  }
   let lastError: Error | undefined;
   for (let attempt = 1; attempt <= 1 + RETRY_ATTEMPTS; attempt += 1) {
     try {
-      await executePrint(payload, printerName);
+      await executePrint(payload, printerName, settings);
       fileLog.info(`impreso order=${payload.orderId} printer=${printerName} attempt=${attempt}`);
       return;
     } catch (error) {
