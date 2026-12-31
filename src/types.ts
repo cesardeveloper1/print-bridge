@@ -116,10 +116,14 @@ export interface ThermalPrintPayload {
   pdfBase64?: string;
 }
 
+export type PrintTicketType = 'full' | 'kitchen';
+
 export interface PrintJobMessage {
   type: 'print';
   version: 1;
   thermalPrint: ThermalPrintPayload;
+  mode?: 'automatic' | 'manual';
+  pdfByTicketType?: Partial<Record<PrintTicketType, string>>;
   /** Debe coincidir con PRINT_BRIDGE_SHARED_TOKEN (src/bridge-token.ts) */
   token?: string;
 }

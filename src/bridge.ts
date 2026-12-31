@@ -1,7 +1,7 @@
 import { WebSocketServer } from 'ws';
 import type { WebSocket as WSClient, VerifyClientCallbackAsync } from 'ws';
 import type { AddressInfo } from 'net';
-import type { PrintJobMessage, ThermalPrintPayload } from './types';
+import type { PrintJobMessage } from './types';
 import { printThermalPayload } from './format-ticket';
 import { startSettingsServer } from './settings-server';
 import { fileLog } from './file-logger';
@@ -17,6 +17,8 @@ import { PRINT_BRIDGE_SHARED_TOKEN } from './bridge-token';
 import { BridgeEventBus } from './bridge-events';
 import type { BridgeStatus, BridgeNotification } from './bridge-events';
 import { isThermalPrintPayloadV1 } from './contract-validation';
+import { planPrintJobs } from './print-jobs';
+import { getDefaultPrinterName, listPrinters } from './printers';
 
 export type { BridgeStatus, BridgeNotification };
 export type { BridgeState } from './bridge-events';
@@ -26,20 +28,6 @@ export interface BridgeHandle {
   stop(): Promise<void>;
   on(event: 'status', listener: (s: BridgeStatus) => void): void;
   on(event: 'notification', listener: (n: BridgeNotification) => void): void;
-}
-
-function resolveTicketJobs(payload: ThermalPrintPayload): ThermalPrintPayload[] {
-  const { autoTicketType } = readUserConfig();
-  if (autoTicketType === 'kitchen') {
-    return [{ ...payload, ticketType: 'kitchen' }];
-  }
-  if (autoTicketType === 'both') {
-    return [
-      { ...payload, ticketType: 'full' },
-      { ...payload, ticketType: 'kitchen' },
-    ];
-  }
-  return [{ ...payload, ticketType: 'full' }];
 }
 
 /**
@@ -89,6 +77,12 @@ function parseMessage(text: string): PrintJobMessage | null {
     const o = data as Record<string, unknown>;
     if (o.type !== 'print' || o.version !== 1) return null;
     if (!isThermalPrintPayloadV1(o.thermalPrint)) return null;
+    if (o.mode !== undefined && o.mode !== 'manual' && o.mode !== 'automatic') return null;
+    if (o.pdfByTicketType !== undefined) {
+      if (!o.pdfByTicketType || typeof o.pdfByTicketType !== 'object' || Array.isArray(o.pdfByTicketType)) return null;
+      if (!Object.entries(o.pdfByTicketType).every(([key, value]) =>
+        (key === 'full' || key === 'kitchen') && typeof value === 'string')) return null;
+    }
     return data as PrintJobMessage;
   } catch {
     return null;
@@ -156,7 +150,7 @@ export async function startBridge(options?: {
   const settingsServer = startSettingsServer(UI_PORT, host, wsPort, () => {
     const newCfg = readUserConfig();
     setStatus({
-      state: newCfg.printerName ? 'ready' : 'no-printer',
+      state: queue.pendingCount ? 'printing' : newCfg.printerName ? 'ready' : 'no-printer',
       printerName: newCfg.printerName,
       printerType: newCfg.printerType,
       lastError: null,
@@ -230,66 +224,55 @@ export async function startBridge(options?: {
         return;
       }
 
-      const jobs = resolveTicketJobs(msg.thermalPrint);
-      setStatus({ state: 'printing', queuePending: queue.pendingCount + jobs.length });
+      const { printers: destinations } = readUserConfig();
+      const printers = listPrinters();
+      const needsDefault = (msg.mode === 'automatic' ? destinations : destinations.slice(0, 1))
+        .some((destination) => destination.printerName === null);
+      const defaultName = needsDefault
+        ? printers.find((printer) => printer.isDefault)?.name ?? getDefaultPrinterName()
+        : null;
+      const jobs = planPrintJobs(msg, destinations, defaultName);
+      const pending = jobs.map(({ destination, payload }) => queue.add(async () => {
+        const printerName = destination.printerName ?? defaultName ?? 'Predeterminada del sistema';
+        const receipt = { printerId: destination.id, printerName, ticketType: payload.ticketType };
+        let resolved: ReturnType<typeof resolvePrinterForPrint> | undefined;
+        try {
+          resolved = resolvePrinterForPrint(destination.printerName, printers, defaultName);
+          await printThermalPayload(payload, resolved.printerName, destination);
+          return { ...receipt, ok: true, error: undefined };
+        } catch (cause) {
+          const err = cause instanceof Error ? cause : new Error(String(cause));
+          const error = resolved ? toUserFacingPrintError(err, resolved) : err.message;
+          fileLog.error(`error order=${payload.orderId} printer=${printerName} ticket=${payload.ticketType}: ${error}`);
+          return { ...receipt, ok: false, error };
+        }
+      }));
+      setStatus({ state: 'printing', queuePending: queue.pendingCount });
 
-      void Promise.all(
-        jobs.map((jobPayload) =>
-          queue.add(async () => {
-            const resolved = resolvePrinterForPrint();
-            await printThermalPayload(jobPayload, resolved.printerName);
-          }),
-        ),
-      )
-        .then(() => {
-          const now = new Date().toISOString();
-          setStatus({
-            state: 'ready',
-            lastPrintAt: now,
-            lastPrintOrderId: msg.thermalPrint.orderId,
-            lastError: null,
-            queuePending: queue.pendingCount,
-          });
-          socket.send(JSON.stringify({ ok: true }));
-          const cfg = readUserConfig();
-          if (cfg.notifyOnSuccess) {
-            notify({
-              kind: 'success',
-              title: 'Ticket impreso',
-              body: `Pedido ${msg.thermalPrint.orderId} impreso correctamente.`,
-            });
-          }
-        })
-        .catch((err: Error) => {
-          let userMessage = err?.message || String(err);
-          try {
-            const resolved = resolvePrinterForPrint();
-            userMessage = toUserFacingPrintError(err, {
-              printerName: resolved.printerName,
-              printers: resolved.printers,
-              configPrinterName: resolved.configPrinterName,
-            });
-          } catch {
-            /* keep raw */
-          }
-          fileLog.error(
-            `error imprimiendo order=${msg.thermalPrint.orderId}: ${err?.message || String(err)} → ${userMessage}`,
-          );
-          setStatus({
-            state: 'error',
-            lastError: userMessage,
-            queuePending: queue.pendingCount,
-          });
-          socket.send(JSON.stringify({ ok: false, error: userMessage }));
-          const cfg = readUserConfig();
-          if (cfg.notifyOnError !== false) {
-            notify({
-              kind: 'error',
-              title: 'Error al imprimir',
-              body: userMessage,
-            });
-          }
+      void Promise.all(pending).then((results) => {
+        const failures = results.filter((result) => !result.ok);
+        const printed = results.length - failures.length;
+        const error = failures.length
+          ? [
+              ...(printed ? [`Impresión parcial: ${printed} de ${results.length} tickets enviados.`] : []),
+              ...failures.map((failure) =>
+                `${failure.printerName} (${failure.ticketType === 'full' ? 'completo' : 'cocina'}): ${failure.error}`),
+            ].join(' ')
+          : undefined;
+        setStatus({
+          state: queue.pendingCount ? 'printing' : error ? 'error' : 'ready',
+          ...(printed ? { lastPrintAt: new Date().toISOString(), lastPrintOrderId: msg.thermalPrint.orderId } : {}),
+          lastError: error ?? null,
+          queuePending: queue.pendingCount,
         });
+        socket.send(JSON.stringify({ ok: !error, error, results }));
+        const cfg = readUserConfig();
+        if (error && cfg.notifyOnError !== false) {
+          notify({ kind: 'error', title: 'Error al imprimir', body: error });
+        } else if (!error && cfg.notifyOnSuccess) {
+          notify({ kind: 'success', title: 'Ticket impreso', body: `Pedido ${msg.thermalPrint.orderId} impreso correctamente.` });
+        }
+      });
     });
   });
 

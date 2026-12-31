@@ -19,14 +19,14 @@ function osLabel(): string {
   return 'el sistema';
 }
 
-export function resolvePrinterForPrint(): ResolvedPrinter {
-  const cfg = readUserConfig();
-  const printers = listPrinters();
-  let printerName: string | null = cfg.printerName;
-
-  if (!printerName) {
-    printerName = getDefaultPrinterName();
-  }
+export function resolvePrinterForPrint(
+  configuredName = readUserConfig().printerName,
+  printers = listPrinters(),
+  defaultName = configuredName === null
+    ? printers.find((printer) => printer.isDefault)?.name ?? getDefaultPrinterName()
+    : null,
+): ResolvedPrinter {
+  const printerName = configuredName ?? defaultName;
 
   if (!printerName) {
     if (printers.length === 0) {
@@ -46,6 +46,6 @@ export function resolvePrinterForPrint(): ResolvedPrinter {
   return {
     printerName,
     printers,
-    configPrinterName: cfg.printerName,
+    configPrinterName: configuredName,
   };
 }

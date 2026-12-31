@@ -3,6 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import {
   app,
+  BrowserWindow,
   Menu,
   Tray,
   Notification,
@@ -84,7 +85,7 @@ function buildContextMenu(): Electron.Menu {
   };
 
   const state = status?.state ?? 'starting';
-  const printerName = status?.printerName ?? 'Sin configurar';
+  const printerName = status?.printerName ?? 'Predeterminada del sistema';
   const printerType = status?.printerType ?? 'thermal';
 
   const lastTicketLabel = status?.lastPrintOrderId
@@ -103,7 +104,7 @@ function buildContextMenu(): Electron.Menu {
       label: `${stateEmoji[state] ?? '○'} ${stateLabel[state] ?? state} — ${currentWsUrl()}`,
       enabled: false,
     },
-    { label: `Impresora: ${printerName} (${printerType})`, enabled: false },
+    { label: `Impresora principal: ${printerName} (${printerType})`, enabled: false },
     { label: `Último ticket: ${lastTicketLabel}`, enabled: false },
     { type: 'separator' },
     {
@@ -112,7 +113,7 @@ function buildContextMenu(): Electron.Menu {
     },
     {
       label: 'Imprimir ticket de prueba',
-      enabled: !!status?.printerName,
+      enabled: !!status && status.state !== 'starting',
       click: () => void handleTestPrint(),
     },
     { type: 'separator' },
@@ -230,7 +231,7 @@ function copySupportInfo(): void {
   const info = [
     `Maxy Print Bridge ${version}`,
     `OS: ${process.platform} ${os.release()}`,
-    `Impresora: ${status?.printerName ?? 'Sin configurar'} (${status?.printerType ?? 'thermal'})`,
+    `Impresora principal: ${status?.printerName ?? 'Predeterminada del sistema'} (${status?.printerType ?? 'thermal'})`,
     `Config: ${configFilePath()}`,
     `WS: ${currentWsUrl()} — ${status?.state === 'error' ? 'ERROR' : 'OK'}`,
     `UI: ${UI_URL}`,
@@ -242,9 +243,20 @@ function copySupportInfo(): void {
 
 async function handleTestPrint(): Promise<void> {
   try {
-    const resolved = resolvePrinterForPrint();
+    const primary = readUserConfig().printers[0];
+    const resolved = resolvePrinterForPrint(primary.printerName);
     const payload = buildTestPrintPayload();
-    await printThermalPayload(payload, resolved.printerName);
+    if (primary.printerType === 'regular' && process.platform === 'win32') {
+      const preview = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
+      try {
+        const content = '<meta charset="utf-8"><h1>Maxy Print Bridge</h1><p>Ticket de prueba · TEST-001</p>';
+        await preview.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(content));
+        payload.pdfBase64 = (await preview.webContents.printToPDF({})).toString('base64');
+      } finally {
+        preview.destroy();
+      }
+    }
+    await printThermalPayload(payload, resolved.printerName, primary);
     showNotification('Ticket de prueba', `Impreso en ${resolved.printerName}`);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
